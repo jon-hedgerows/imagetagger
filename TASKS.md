@@ -1,7 +1,9 @@
 # TASKS.md — Recursive directory mode for `tagimages.zsh`
 
-Status: planned, not implemented. Supersedes the "reverse alphabetical order"
-kludge described in README §"Ordering when processing directories" and SPEC §4.5.
+Status: implemented — tasks 1–7 complete on branch `recurse-dirs`, verified
+end-to-end against freshly reset `samples/` fixtures (29 checks). Task 8 is
+proposed below, pending a decision. This work supersedes the old "reverse
+alphabetical order" kludge (removed from README/SPEC in task 6).
 
 ## Confirmed requirements
 
@@ -167,7 +169,8 @@ alphabetical ordering remains except as historical note.
 - `./reset-samples.zsh` to restore fixtures.
 - Run `./tagimages.zsh samples/` and verify:
   - `DSCF1437` (RAF + JPG, no sidecars): JPG processed → `DSCF1437.xmp`
-    created with all five schema fields + `SourceFile`.
+    created with the generated dc: Title/Description/Subject persisted
+    (Quality/QualityNotes/SourceFile are not persisted — see defect D1).
   - `DSCF1812` (RAF + JPG + JPG.xmp): JPG processed, `JPG.xmp` merged and
     deleted, `DSCF1812.xmp` created.
   - `2026/02/15/20260215_DSCF0529`: `.gcd` and `.DS_Store` ignored; JPG
@@ -182,3 +185,42 @@ alphabetical ordering remains except as historical note.
 Acceptance: all of the above pass; `git status` shows only `.xmp` sidecar
 changes in `samples/` (no stray/backup files from exiftool — `-overwrite_original`
 in effect).
+
+## Defects discovered during task 7 (pre-existing, not fixed)
+
+### D1 — `XMP:Quality`, `XMP:QualityNotes` and `SourceFile` are not persisted by the sidecar write
+
+The write step (`printf … | exiftool -json=- …`, unchanged since the original
+script) relies on `exiftool -json=-`, which imports the JSON as a *database
+keyed by `SourceFile`*: exiftool finds the record whose `SourceFile` equals
+the target file's path and writes that record's tags. Consequences, verified
+against exiftool 13.66:
+
+- `SourceFile` is the record key and is consumed by design — it is never
+  written into the sidecar as a tag. (SPEC §4.4's old "provenance" claim was
+  a misreading of this; corrected in SPEC §9.3.)
+- `XMP:Quality` / `XMP:QualityNotes` are unknown XMP tags; exiftool refuses
+  to write them ("doesn't exist or isn't writable") and `-json=-` drops them
+  silently. Two of the five schema fields therefore never reach the sidecar.
+- The `XMP-dc:*` fields (Title/Description/Subject) persist correctly
+  (reported back by `exiftool -j` as `Title`/`Description`/`Subject` when
+  reading a standalone sidecar).
+
+This is pre-existing — the write step predates the directory-mode work and is
+unchanged by it — and out of scope for tasks 1–7. A fix needs a decision on
+which XMP namespace the custom Quality properties should live in (exiftool
+cannot write namespace-less custom XMP), so it is tracked as proposed Task 8
+below, pending that decision.
+
+### Task 8 (proposed, not started) — persist Quality/QualityNotes in the sidecar
+
+Options (needs a product decision on the XMP namespace/property names):
+
+1. After the `-json=-` write, inject the Quality properties into the sidecar
+   XML under a chosen namespace URI (a small XML post-processing step).
+2. Register a custom namespace/group in an exiftool config so the Quality
+   tags become writable (environment setup, not self-contained).
+3. Drop Quality/QualityNotes from `imagetags.json` if nothing downstream
+   consumes them (schema change).
+
+Until then, task 7's sidecar-content checks verify the three dc: fields only.

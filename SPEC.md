@@ -127,11 +127,14 @@ Requirements encoded here:
    XMP Keywords, digiKam TagsList, Lightroom hierarchicalSubject) so the new
    AI-generated values are the single source of truth.
 2. **Write the schema fields natively.** `exiftool -json=-` maps the JSON keys
-   directly to XMP namespaces: `XMP-dc:Title`, `XMP-dc:Description`,
-   `XMP-dc:Subject` (→ Dublin Core), and the custom `XMP:Quality` /
-   `XMP:QualityNotes`.
+   to XMP: `XMP-dc:Title`, `XMP-dc:Description`, `XMP-dc:Subject` (→ Dublin
+   Core) persist. The custom `XMP:Quality` / `XMP:QualityNotes` are *dropped*
+   by exiftool (unknown XMP tags are not writable) — see §9.3.
 3. **In-place.** `-overwrite_original` — no `_original` backup files.
-4. **Provenance.** `SourceFile` records the sidecar path in the file.
+4. **Record matching.** `-json=-` imports the JSON as a database keyed by
+   `SourceFile`: the script sets `SourceFile` to the sidecar path so exiftool
+   finds the record for the target file. The key is consumed by exiftool and
+   is *not* written into the sidecar — see §9.3.
 
 ### 4.5 Directory mode
 
@@ -263,4 +266,21 @@ but the subsequent generated-JSON write overwrites all schema fields
 (`XMP-dc:Title/Description/Subject`, `XMP:Quality`, `XMP:QualityNotes`)
 anyway, so merged values survive only for fields outside the schema. This is
 the intended authority ordering — freshly generated metadata wins — and is
-recorded as a design note rather than a defect.
+recorded as a design note rather than a defect. (The Quality fields are in
+fact never persisted by the write — see §9.3.)
+
+### 9.3 Fields not persisted by the `-json=-` write (discovered during TASKS.md task 7)
+
+`exiftool -json=-` imports the piped JSON as a database keyed by `SourceFile`
+and writes only tags it knows how to write. Verified against exiftool 13.66:
+
+- The `SourceFile` key selects the record for the target file and is consumed;
+  it never appears in the sidecar (the former §4.4 "provenance" claim was a
+  misreading of the mechanism).
+- `XMP:Quality` / `XMP:QualityNotes` are unknown XMP tags; exiftool reports
+  "doesn't exist or isn't writable" for them and `-json=-` drops them
+  silently. Only `XMP-dc:Title/Description/Subject` persist.
+
+Pre-existing behaviour of the unchanged write step; tracked as proposed
+Task 8 / defect D1 in TASKS.md (a fix needs a namespace decision for the
+custom Quality properties).
