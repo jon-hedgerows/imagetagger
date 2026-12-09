@@ -110,7 +110,7 @@ discover_groups() {
     mt=$(file --brief --mime-type "$f")
     [[ "$mt" == image/* ]] || continue
     stem="${f:t:r}"
-    if [[ -n "${IMAGE_GROUPS[$stem]}" ]]; then
+    if [[ -n "${IMAGE_GROUPS[$stem]:-}" ]]; then
       IMAGE_GROUPS[$stem]+=$'\n'
       IMAGE_GROUPS[$stem]+="$f"
     else
@@ -119,6 +119,38 @@ discover_groups() {
   done
   local -a roots=(${(k)IMAGE_GROUPS})
   IMAGE_ROOTS=(${(o)roots})
+}
+
+# _tier_for_ext <extension>
+# Priority tier for an image extension — lower sorts first (TASKS.md A1/A2):
+#   1 = lossless-compressed or uncompressed
+#   2 = lossy-compressed
+#   3 = raw
+#   4 = unknown (lowest priority)
+_tier_for_ext() {
+  case "$1" in
+    png|tif|tiff|bmp|gif) echo 1 ;;
+    jpg|jpeg|jpe|heic|heif|webp) echo 2 ;;
+    raf|dng|cr2|cr3|nef|arw|orf|rw2|rwl|erf|pef|srw|3fr|x3f|iiq|mos) echo 3 ;;
+    *) echo 4 ;;
+  esac
+}
+
+# select_variant <variant>...
+# Echoes the variant to process for a group: the lowest tier (see
+# _tier_for_ext), ties broken alphabetically by full path (all variants in a
+# group share a directory, so this is alphabetical by filename).
+select_variant() {
+  local -a keys=()
+  local v ext tier
+  for v in "$@"; do
+    ext="${v:e:l}"
+    tier=$(_tier_for_ext "$ext")
+    keys+=("${tier}"$'\t'"${v}")
+  done
+  keys=("${(@o)keys}")
+  # strip the one-digit tier and tab prefix
+  print -r -- "${keys[1]:2}"
 }
 
 main() {
