@@ -7,14 +7,25 @@ arg=$1
 # exit values
 # exit_ok=0
 # exit_default_unknown=1
+# fatal problem with arguments
 exit_argerror=10
+# reuse the same exit code as fm license --status
+exit_fmlicencenotagreed=69
+# fatal problem with dependencies
 exit_depsnotfound=127
 
+if [[ ! -x "$(whence lib_log)" ]]; then
+  # noka: ZC1149
+  printf "%s: ERROR Cannot find lib_log, logging will not work properly\n" "$(date -Iseconds)"
+  _log() {
+    printf "%s: %s %s" "$(date -Iseconds)" "${1:u}" "$2"
+  }
+fi
 . $(whence lib_log)
 
 ## check dependencies
-# jq - part of macOS
-# fm - part of macOS 27
+# jq - part of macOS since macOS15
+# fm - part of macOS since macOS27
 # exiftool - brew install exiftool
 deps=(jq fm exiftool)
 
@@ -26,9 +37,9 @@ if [[ ! "$?" -eq 0 ]] ; then
   exit "${exit_depsnotfound:-1}"
 fi
 # dependency check - has the user agreed to the fm terms?
-if ! fm license | grep -q "You have already agreed to these terms" ; then
-  _log fatal "You have not agreed to the terms for the foundation models, see fm license"
-  exit "${exit_depsnotfound:-1}"
+if ! fm license --status >/dev/null ; then
+  _log fatal "You need to agree to the terms of the foundation model licence, run 'sudo fm licence' to review and agree."
+  exit "${exit_fmlicencenotagreed:-1}"
 fi
 
 LOGLEVEL=debug
