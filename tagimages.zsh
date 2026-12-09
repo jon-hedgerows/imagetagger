@@ -2,7 +2,6 @@
 
 # if we're passed a file, then update the corresponding xmp sidecar and stop
 # if we're passed a directory, work it recursively
-arg=$1
 
 # exit values
 # exit_ok=0
@@ -23,39 +22,26 @@ if [[ ! -x "$(whence lib_log)" ]]; then
 fi
 . $(whence lib_log)
 
-## check dependencies
-# jq - part of macOS since macOS15
-# fm - part of macOS since macOS27
-# exiftool - brew install exiftool
-deps=(jq fm exiftool)
-
-depsfound=$(whence -v "${deps[@]}")
-if [[ ! "$?" -eq 0 ]] ; then
-  # not all deps found
-  _log fatal "Error: dependencies missing:\n"
-  _log fatal $(printf "%s" "${depsfound}" | grep "not found")
-  exit "${exit_depsnotfound:-1}"
-fi
-# dependency check - has the user agreed to the fm terms?
-if ! fm license --status >/dev/null ; then
-  _log fatal "You need to agree to the terms of the foundation model licence, run 'sudo fm licence' to review and agree."
-  exit "${exit_fmlicencenotagreed:-1}"
-fi
-
 LOGLEVEL=debug
 scriptdir="${0:A:h}"
 prompt="You are a photo file tagging assistant. Look at this image and complete the output schema based on the field descriptions."
 
-fullpath="${arg:A}"
+# process_image <fullpath>
+# If <fullpath> is an image, ask the Foundation Model for a title, description
+# and tags, then write them to the canonical <root>.xmp sidecar alongside the
+# image, consolidating any image-specific sidecar (e.g. DSCF1234.JPG.xmp)
+# into it first.
+process_image() {
+  local fullpath="$1"
+  local dir="${fullpath:h}"
+  local filename="${fullpath:t}"
+  local ext="${filename:e:l}"
+  local root="${filename:r}"
+  local sidecar="${root}.xmp"
+  local mimetype
+  local json
 
-if [[ -f "$fullpath" ]] ; then
-  dir="${fullpath:h}"
-  filename="${fullpath:t}"
-  ext="${filename:e:l}"
-  root="${filename:r}"
   mimetype=$(file --brief --mime-type "$fullpath")
-  sidecar="${root}.xmp"
-  
   _log trace "fullpath: $fullpath\ndir: $dir\nfilename: $filename\nroot: $root\nextension: $ext\nmime-type: $mimetype"
   case "$mimetype" in
     image/*)
@@ -103,16 +89,49 @@ if [[ -f "$fullpath" ]] ; then
       _log info "$fullpath is not an image, skipped"
     ;;
   esac
-  
-  
-else
-  if [[ -d "$fullpath" ]] ; then
-    # we have a directory, scan it
-    true
-    _log error "Directory not implemented"
-    #TODO: Implement directory scanning
-  else
-    _log fatal "Neither a file nor a directory was provided."
-    exit ${exit_argerror:-1}
+}
+
+main() {
+  ## check dependencies
+  # jq - part of macOS since macOS15
+  # fm - part of macOS since macOS27
+  # exiftool - brew install exiftool
+  local -a deps=(jq fm exiftool)
+
+  local depsfound
+  depsfound=$(whence -v "${deps[@]}")
+  if [[ ! "$?" -eq 0 ]] ; then
+    # not all deps found
+    _log fatal "Error: dependencies missing:\n"
+    _log fatal $(printf "%s" "${depsfound}" | grep "not found")
+    exit "${exit_depsnotfound:-1}"
   fi
+  # dependency check - has the user agreed to the fm terms?
+  if ! fm license --status >/dev/null ; then
+    _log fatal "You need to agree to the terms of the foundation model licence, run 'sudo fm licence' to review and agree."
+    exit "${exit_fmlicencenotagreed:-1}"
+  fi
+
+  local arg=$1
+  local fullpath="${arg:A}"
+
+  if [[ -f "$fullpath" ]] ; then
+    process_image "$fullpath"
+  else
+    if [[ -d "$fullpath" ]] ; then
+      # we have a directory, scan it
+      true
+      _log error "Directory not implemented"
+      #TODO: Implement directory scanning
+    else
+      _log fatal "Neither a file nor a directory was provided."
+      exit ${exit_argerror:-1}
+    fi
+  fi
+}
+
+# when sourced with IMAGETAGGER_TEST=1 (e.g. by a unit test harness), define
+# the functions above but do not run main
+if [[ -z "${IMAGETAGGER_TEST:-}" ]]; then
+  main "$@"
 fi
