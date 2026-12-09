@@ -2,7 +2,9 @@
 
 Status: reconstructed from `tagimages.zsh` (commit 6d265fa), `README.md`, `imagetags.json`,
 and companion scripts. Where the code and README disagree, or where the code has
-apparent bugs, these are flagged in §8.
+apparent bugs, these are flagged in §8. Updated for the directory-mode
+implementation (TASKS.md tasks 1–5): §2, §4.3, §4.5, §4.6, §7 and §9.1 describe
+current behaviour; the reverse-alphabetical ordering design is obsolete.
 
 ## 1. Purpose
 
@@ -20,10 +22,8 @@ tagimages.zsh '<path>'
 
 - `<path>` is a single argument: either a file or a directory.
 - **File mode** (implemented): process one image file and update its sidecar.
-- **Directory mode** (not implemented): intended to scan a directory recursively
-  (per the header comment and README §"Ordering": process each directory in
-  reverse alphabetical order so RAW files are processed before their JPG
-  counterparts, letting JPG-generated values take precedence).
+- **Directory mode** (implemented): process every image under the directory
+  recursively — grouping, variant selection and traversal order in §4.5.
 
 ## 3. Dependencies
 
@@ -79,20 +79,33 @@ fields (no additional properties):
 (The script then appends `SourceFile`, a local-path field not in the schema,
 before writing.)
 
-### 4.3 Sidecar consolidation rules
+### 4.3 Sidecar consolidation rules (group level)
 
-Let `I` = the image file (e.g. `DSCF1234.JPG`), `I.xmp` = its
-image-specific sidecar (`DSCF1234.JPG.xmp`), and `S` = the canonical shared
-sidecar (`DSCF1234.xmp`, i.e. root + `.xmp`).
+Let `R` = the group root (§4.5), the group's variants be `V1..Vn` (e.g.
+`DSCF1234.RAF`, `DSCF1234.JPG`), each variant's image-specific sidecar be
+`Vi.xmp` (e.g. `DSCF1234.JPG.xmp`), and `S` = the canonical shared sidecar
+(`<R>.xmp`, i.e. root + `.xmp`).
 
-- **Both `I.xmp` and `S` exist:** merge `I.xmp` into `S` with
-  `exiftool -tagsfromfile I.xmp "-all:all<xmp:all" I.xmp S`, so values from
-  the image-specific file take precedence (matches README), then delete `I.xmp`.
-- **Only `I.xmp` exists:** move it to `S` (`mv -n`, no-clobber), then update `S`.
-  Per README: processing the first variant (e.g. the RAF) creates `S`, and
-  later variants' sidecars get merged into it.
-- **Neither exists:** no problem — `S` is created by the write step.
-- If `S` already exists it is simply updated in place.
+When a group is processed, `consolidate_sidecars` handles the variants in
+alphabetical order of full path:
+
+- **A variant has `Vi.xmp` and `S` does not yet exist:** move `Vi.xmp` to `S`
+  (`mv -n`, no-clobber). The alphabetically-first such variant establishes the
+  canonical sidecar.
+- **A variant has `Vi.xmp` and `S` exists:** merge with
+  `exiftool -tagsfromfile Vi.xmp "-all:all<xmp:all" Vi.xmp S`, so the variant's
+  values overwrite `S`'s, then delete `Vi.xmp`. With several variant sidecars
+  merged in this order, the alphabetically-last one wins for fields outside the
+  generated schema.
+- **No `Vi.xmp`:** nothing to do.
+- If `S` already exists before the group is processed it is simply updated in
+  place (and the generated write overwrites the schema fields anyway, §9.2).
+
+Variant sidecar paths are derived from the actual variant filenames — never a
+glob like `<R>.*.xmp`, which could collide with other files' sidecars (e.g. a
+root named `R.B`, or a stray `R.backup.xmp`).
+
+File mode treats the single file as a one-variant group (§9.1).
 
 ### 4.4 Metadata write
 
@@ -120,28 +133,49 @@ Requirements encoded here:
 3. **In-place.** `-overwrite_original` — no `_original` backup files.
 4. **Provenance.** `SourceFile` records the sidecar path in the file.
 
-### 4.5 Directory mode (intended, unimplemented)
+### 4.5 Directory mode
 
-- Scan the given directory recursively for images.
-- Process each directory's images in reverse alphabetical order so that JPG
-  variants are processed after RAW variants (README: a deliberate kludge;
-  documented as breaking for e.g. DNG).
-- Same per-image behavior as §4.1–4.4, which yields JPG-generated tags taking
-  precedence via the merge rules in §4.3.
+`process_dir` walks the tree depth-first, pre-order:
+
+1. **Discover and group** (`discover_groups`): list the directory's entries
+   (non-recursive), keep those whose MIME type (via `file --brief --mime-type`)
+   is `image/*`, and group them by root — the filename without its extension,
+   exact stem match, so `xx_1.jpg` and `xx.jpg` are different roots. Groups
+   are processed in alphabetical order of root.
+2. **Select the variant** (`select_variant`): process exactly one file per
+   group, by extension tier — 1: lossless-compressed or uncompressed (`png`,
+   `tif`, `tiff`, `bmp`, `gif`); 2: lossy-compressed (`jpg`, `jpeg`, `jpe`,
+   `heic`, `heif`, `webp`); 3: raw (`raf`, `dng`, `cr2`, `cr3`, `nef`, `arw`,
+   `orf`, `rw2`, `rwl`, `erf`, `pef`, `srw`, `3fr`, `x3f`, `iiq`, `mos`);
+   4: unknown extensions (lowest priority). Alphabetical within a tier. Note
+   JPG is *not* privileged over other lossless formats.
+3. **Consolidate and process**: `consolidate_sidecars` folds every variant
+   sidecar of the group into `<root>.xmp` (§4.3), then `process_image` runs
+   the §4.1–4.4 generate-and-write step on the chosen variant. An `fm`
+   failure is logged at `error` and the scan continues with the next group.
+4. **Recurse**: each subdirectory (alphabetical; hidden/dot directories are
+   not matched by the glob) is processed the same way, after the folder's own
+   groups.
+
+The historical "reverse alphabetical order" kludge (process RAW before JPG so
+JPG's generated values win via sidecar merging) is obsolete: the preferred
+variant is now chosen explicitly in step 2.
+
+`tagimages.zsh <dir>` exits 0 even when individual images fail.
 
 ### 4.6 Error handling and logging
 
 - `LOGLEVEL=debug` is set for the script (overriding lib_log's `info` default),
   so trace-level path diagnostics and debug-level JSON/merge messages appear.
 - Exit codes (defined at the top of the script): `0` success/skip; `10`
-  unusable argument (`exit_argerror`, with `fatal` log); `127`
-  `exit_depsnotfound` — used both for missing dependencies and for an
-  un-agreed Foundation Models license.
+  unusable argument (`exit_argerror`, with `fatal` log); `69`
+  `exit_fmlicencenotagreed` (reuses `fm license --status`'s exit code); `127`
+  `exit_depsnotfound` for missing dependencies.
 - Precondition gates run before any processing: missing `jq`/`fm`/`exiftool`
-  (fatal, 127), then the FM license check — `fm license` must report "You
-  have already agreed to these terms" (fatal, 127).
-- `fm` failure and directory mode log at `error` and the script continues to
-  exit 0 (directory mode is explicitly unimplemented).
+  (fatal, 127), then the FM license gate — `fm license --status` must succeed
+  (fatal, 69).
+- `fm` failure logs at `error`; processing continues with the next image or
+  group and the script still exits 0.
 - Non-image files are an `info`-level skip, not an error.
 
 ## 5. Non-functional requirements / constraints
@@ -168,17 +202,17 @@ Requirements encoded here:
 ## 7. External interface summary
 
 ```text
-INPUT:  one image file path (file mode)
-OUTPUT: <root>.xmp sidecar containing:
+INPUT:  one image file path (file mode), or a directory (directory mode)
+OUTPUT: per image group: <root>.xmp sidecar containing:
           XMP-dc:Title, XMP-dc:Description, XMP-dc:Subject[],
           XMP:Quality[], XMP:QualityNotes, SourceFile
         plus: legacy caption/keyword fields cleared;
-        any I.xmp consolidated into <root>.xmp and removed
-EXIT:   0    image processed, non-image skipped, fm failure (logged error),
-             or directory mode (unimplemented, logged error)
+        every variant sidecar <Vi>.xmp consolidated into <root>.xmp and removed
+EXIT:   0    all groups processed; non-images skipped; fm failures logged
+             (processing continues)
         10   unusable argument (fatal)
-        127  missing dependency jq/fm/exiftool, or Foundation Models
-             license not agreed (fatal)
+        69   Foundation Models license not agreed (fatal)
+        127  missing dependency jq/fm/exiftool (fatal)
 ```
 
 ## 8. Defect resolution status (verified against commits d50fe94 and a324d74)
@@ -214,13 +248,13 @@ dedicated exit code would be cleaner.
 
 ## 9. Limitations and design notes
 
-### 9.1 Single-variant sidecar consolidation (former defect #5)
+### 9.1 Single-variant sidecar consolidation in file mode (former defect #5)
 
-By design, only the sidecar of the image currently being processed is
-merged/moved; sidecars of other variants (e.g. processing `DSCF1234.JPG`
-leaves `DSCF1234.RAF.xmp` untouched) are consolidated only when each variant
-is processed — which requires the (unimplemented) directory mode (§4.5).
-This is a scope limitation of file mode, not a defect.
+Directory mode consolidates every variant's sidecar when it processes a group
+(§4.3), resolving the original limitation. File mode still treats the single
+argument as a one-variant group: processing `DSCF1234.JPG` by itself leaves
+`DSCF1234.RAF.xmp` untouched; that sidecar is consolidated the next time
+directory mode reaches the group.
 
 ### 9.2 Merge vs. generated-write ordering (former defect #7)
 

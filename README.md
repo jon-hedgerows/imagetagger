@@ -25,10 +25,26 @@ DSCF1234.XMP
 
 The .raf.xmp or .jpg.xmp files are merged into .xmp, with the .jpg.xmp/.raf.xmp values taking precedence. New title/description/tags are written into the .xmp
 
-If no .xmp file exists then the .???.xmp file is moved to .xmp before being updated. This means that processing the first image (.jpg or .raf) will create a .xmp, and later the values in the other will be merged in.
+If no .xmp file exists then the alphabetically-first variant sidecar is moved to .xmp before being updated, and any other variant sidecars are merged into it and then deleted. All of a group's variant sidecars are consolidated when the group is processed; values merged later win for fields outside the generated schema.
 
-## Ordering when processing directories
+## How directories are processed
 
-Because I want the tags generated from the jpg to take precedence, each directory is processed in reverse alphabetical order so RAF files are processed before JPG. This is a kludge in that it is relying on the wrong thing to get the right order. This is weird, but works for me. If I ever end up with, say, DNG raw files, this logic breaks.
+Given a directory, every image under it is processed recursively:
 
-- TODO: work out how to process images where there are variants of the same thing, e.g. .RAF and .JPG, maybe even \_1.jpg and \_2.jpg etc.
+- Images are grouped by *root* — the filename without its extension — so
+  `DSCF1234.RAF` and `DSCF1234.JPG` are one group, while `xx_1.jpg` and
+  `xx.jpg` are two groups, each with its own sidecar.
+- An image is any file whose MIME type is `image/*`. Only one file per group
+  is processed, chosen by format priority: lossless-compressed or uncompressed
+  (png, tiff, …) beats lossy-compressed (jpg, heic, …) beats raw (raf, dng,
+  …), alphabetical within each tier.
+- Folders are processed depth-first: the folder's own images first, then each
+  subfolder in alphabetical order. Hidden (dot) folders are skipped.
+- All of a group's variant sidecars are consolidated into the canonical
+  `.xmp` (see above), and re-running always regenerates the tags.
+
+This replaces the old "reverse alphabetical order" kludge, which processed
+each directory in reverse order so RAF files ran before JPG and the JPG's
+generated values would win via sidecar merging. The preferred variant is now
+chosen explicitly instead, and it is not necessarily the JPG: a lossless PNG
+of the same shot beats both.
