@@ -29,8 +29,7 @@ prompt="You are a photo file tagging assistant. Look at this image and complete 
 # process_image <fullpath>
 # If <fullpath> is an image, ask the Foundation Model for a title, description
 # and tags, then write them to the canonical <root>.xmp sidecar alongside the
-# image, consolidating any image-specific sidecar (e.g. DSCF1234.JPG.xmp)
-# into it first.
+# image. Sidecar consolidation is the caller's job (see consolidate_sidecars).
 process_image() {
   local fullpath="$1"
   local dir="${fullpath:h}"
@@ -51,23 +50,6 @@ process_image() {
         # we have an answer...
         json=$(printf "%s" "$json" | jq --arg s "${dir}/${sidecar}" '.SourceFile = $s')
         _log debug "$json"
-        # consolidate xmp files if there are multiple
-        if [[ -f "${fullpath}.xmp" && -f "${dir}/${sidecar}" ]] ; then
-          # .jpg.xmp and .xmp exist, treat .jpg.xmp as the preferred, and merge both into .xmp
-          # merge the more specific file (image.jpg.xmp) into the less specific (image.xmp)
-          _log debug "Merging ${fullpath}.xmp into ${sidecar}"
-          exiftool -tagsfromfile "${fullpath}.xmp" "-all:all<xmp:all" "${fullpath}.xmp" "${dir}/${sidecar}"
-          # and delete image.jpg.xmp
-          rm "${fullpath}.xmp"
-        else
-          if [[ -f "${fullpath}.xmp" ]] ; then
-            # image.jpg.xmp exists, but not image.xmp
-            _log debug "Moving ${fullpath}.xmp to ${sidecar}"
-            # move .jpg.xmp to .xmp
-            mv -n "${fullpath}.xmp" "${dir}/${sidecar}"
-          fi
-          # whether the sidecar exists doesn't matter, we;re about to create or update it as needed
-        fi
         printf "%s\n" "$json" | exiftool -json=- -overwrite_original \
         -IPTC:ObjectName= \
         -EXIF:ImageDescription= \
@@ -153,6 +135,66 @@ select_variant() {
   print -r -- "${keys[1]:2}"
 }
 
+# consolidate_sidecars <dir> <root> <variant>...
+# For each variant that has an image-specific sidecar (<variant>.xmp), move or
+# merge it into the canonical <dir>/<root>.xmp and remove the variant sidecar.
+# Variants are handled in alphabetical order so the result is deterministic
+# when several sidecars exist: the first establishes the canonical sidecar and
+# later ones are merged into it (TASKS.md A5). Sidecar paths are derived from
+# the actual variant filenames — never a glob like <root>.*.xmp, which could
+# collide with other files' sidecars.
+consolidate_sidecars() {
+  local dir="$1" root="$2"
+  shift 2
+  local -a variants=("$@")
+  variants=("${(@o)variants}")
+  local canonical="${dir}/${root}.xmp"
+  local v
+  for v in "${variants[@]}"; do
+    [[ -f "${v}.xmp" ]] || continue
+    if [[ ! -f "$canonical" ]]; then
+      _log debug "Moving ${v}.xmp to $canonical"
+      mv -n "${v}.xmp" "$canonical"
+    else
+      _log debug "Merging ${v}.xmp into $canonical"
+      exiftool -tagsfromfile "${v}.xmp" "-all:all<xmp:all" "${v}.xmp" "$canonical"
+      rm "${v}.xmp"
+    fi
+  done
+}
+
+# process_group <dir> <root> <variant>...
+# Processes one image group: consolidates every variant's sidecar into the
+# canonical <root>.xmp, then runs the Foundation Model on the preferred
+# variant and writes the generated metadata. An fm failure is logged and
+# does not abort the caller (TASKS.md A6).
+process_group() {
+  local dir="$1" root="$2"
+  shift 2
+  local chosen
+  chosen=$(select_variant "$@")
+  _log debug "group $root: processing $chosen"
+  consolidate_sidecars "$dir" "$root" "$@"
+  process_image "$chosen"
+}
+
+# process_file <fullpath>
+# File mode: treat the single file as a one-variant group, but only if it is
+# actually an image (a non-image is skipped without touching sidecars).
+process_file() {
+  local fullpath="$1"
+  local mimetype
+  mimetype=$(file --brief --mime-type "$fullpath")
+  case "$mimetype" in
+    image/*)
+      process_group "${fullpath:h}" "${fullpath:t:r}" "$fullpath"
+      ;;
+    *)
+      _log info "$fullpath is not an image, skipped"
+    ;;
+  esac
+}
+
 main() {
   ## check dependencies
   # jq - part of macOS since macOS15
@@ -178,7 +220,7 @@ main() {
   local fullpath="${arg:A}"
 
   if [[ -f "$fullpath" ]] ; then
-    process_image "$fullpath"
+    process_file "$fullpath"
   else
     if [[ -d "$fullpath" ]] ; then
       # we have a directory, scan it
