@@ -91,6 +91,36 @@ process_image() {
   esac
 }
 
+# discover_groups <dir>
+# Scans <dir> (non-recursive) for image files — anything whose MIME type is
+# image/* — and groups them by root (filename without extension, so xx_1.jpg
+# and xx.jpg are different roots). Sets the global associative array
+# IMAGE_GROUPS (root -> newline-separated list of variant fullpaths) and the
+# global array IMAGE_ROOTS (roots, sorted alphabetically).
+# Call directly, not in a command substitution, so the globals survive.
+discover_groups() {
+  local dir="$1"
+  local f mt stem
+  typeset -gA IMAGE_GROUPS
+  typeset -ga IMAGE_ROOTS
+  IMAGE_GROUPS=()
+  IMAGE_ROOTS=()
+  for f in "$dir"/*(N); do
+    [[ -f "$f" ]] || continue
+    mt=$(file --brief --mime-type "$f")
+    [[ "$mt" == image/* ]] || continue
+    stem="${f:t:r}"
+    if [[ -n "${IMAGE_GROUPS[$stem]}" ]]; then
+      IMAGE_GROUPS[$stem]+=$'\n'
+      IMAGE_GROUPS[$stem]+="$f"
+    else
+      IMAGE_GROUPS[$stem]="$f"
+    fi
+  done
+  local -a roots=(${(k)IMAGE_GROUPS})
+  IMAGE_ROOTS=(${(o)roots})
+}
+
 main() {
   ## check dependencies
   # jq - part of macOS since macOS15
@@ -120,7 +150,14 @@ main() {
   else
     if [[ -d "$fullpath" ]] ; then
       # we have a directory, scan it
-      true
+      # TASKS.md task 2 stepping stone: log the image groups that would be
+      # processed; the traversal itself lands in task 5
+      discover_groups "$fullpath"
+      local root
+      for root in "${IMAGE_ROOTS[@]}"; do
+        local -a variants=("${(f)IMAGE_GROUPS[$root]}")
+        _log debug "group $root: ${variants[*]}"
+      done
       _log error "Directory not implemented"
       #TODO: Implement directory scanning
     else
