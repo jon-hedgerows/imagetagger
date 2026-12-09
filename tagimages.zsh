@@ -7,10 +7,7 @@ arg=$1
 # exit values
 # exit_ok=0
 # exit_default_unknown=1
-exit_startfail=2
 exit_argerror=10
-exit_nocontainersystem=100
-exit_nodocker=101
 exit_depsnotfound=127
 
 . $(whence lib_log)
@@ -21,11 +18,16 @@ exit_depsnotfound=127
 # exiftool - brew install exiftool
 deps=(jq fm exiftool)
 
-depsfound=$(whence "${deps[@]}")
+depsfound=$(whence -v "${deps[@]}")
 if [[ ! "$?" -eq 0 ]] ; then
   # not all deps found
-  _log fatal "Error: dependencies missing:\n" >&2
+  _log fatal "Error: dependencies missing:\n"
   _log fatal $(printf "%s" "${depsfound}" | grep "not found")
+  exit "${exit_depsnotfound:-1}"
+fi
+# dependency check - has the user agreed to the fm terms?
+if ! fm license | grep -q "You have already agreed to these terms" ; then
+  _log fatal "You have not agreed to the terms for the foundation models, see fm license"
   exit "${exit_depsnotfound:-1}"
 fi
 
