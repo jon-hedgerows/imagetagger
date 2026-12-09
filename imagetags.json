@@ -1,0 +1,45 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "XMP-dc:Subject": {
+      "description": "A list of 5 to 15 descriptive image labels",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "XMP-dc:Description": {
+      "description": "A description of the photo in one concise sentence.",
+      "type": "string"
+    },
+    "XMP-dc:Title": {
+      "description": "A short descriptive title for the photo.",
+      "type": "string"
+    },
+    "XMP:Quality": {
+      "description": "Assess the quality of the image identifying only MAJOR defects. Either 'ok' if there are no major issues, or a list of one or more major quality issues from: blurry, accidental, overexposed, underexposed, low-resolution",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "XMP:QualityNotes": {
+      "description": "Notes to explain the Quality rating you have given.",
+      "type": "string"
+    }
+  },
+  "type": "object",
+  "x-order": [
+    "XMP-dc:Title",
+    "XMP-dc:Description",
+    "XMP-dc:Subject",
+    "XMP:Quality",
+    "XMP:QualityNotes"
+  ],
+  "required": [
+    "XMP-dc:Title",
+    "XMP-dc:Description",
+    "XMP-dc:Subject",
+    "XMP:Quality",
+    "XMP:QualityNotes"
+  ],
+  "title": "imagetags"
+}
