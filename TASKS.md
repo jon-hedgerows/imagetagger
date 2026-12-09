@@ -78,7 +78,7 @@ Add a routine that, given a directory, produces the list of image groups:
 - Sort groups alphabetically by root for deterministic processing order.
 
 Acceptance:
-- With `LOGLEVEL=debug`, running against `samples/2026-02-15/` lists group
+- With `LOGLEVEL=debug`, running against `samples/2026/02/15/` lists group
   `20260215_DSCF0529` only — `.gcd`, `.JPG.xmp`, `.DS_Store` excluded — and
   the group contains both the `.JPG` and `.RAF` variants.
 
@@ -144,7 +144,7 @@ process_dir(dir):
 
 Acceptance:
 - `./tagimages.zsh samples/` processes every image group under `samples/`
-  including `samples/2026-02-15/`, with debug logs showing pre-order
+  including `samples/2026/02/15/`, with debug logs showing pre-order
   traversal and one `fm` invocation per group.
 - A directory containing only non-images completes with no `fm` calls, exit 0.
 
@@ -170,9 +170,10 @@ alphabetical ordering remains except as historical note.
     created with all five schema fields + `SourceFile`.
   - `DSCF1812` (RAF + JPG + JPG.xmp): JPG processed, `JPG.xmp` merged and
     deleted, `DSCF1812.xmp` created.
-  - `2026-02-15/20260215_DSCF0529`: `.gcd` and `.DS_Store` ignored; JPG
+  - `2026/02/15/20260215_DSCF0529`: `.gcd` and `.DS_Store` ignored; JPG
     processed; `JPG.xmp` consolidated.
-  - `2026-11-01/20261101_DSCF2117`: `.rrdata` files ignored; JPG processed.
+  - `2026/11/01/20261101_DSCF2117`: `.rrdata` files ignored; JPG processed;
+    `JPG.xmp` consolidated.
   - `sample.xmp` (stray sidecar, no image) ignored.
 - Run a second time: tags are regenerated (requirement 7) and the run is
   still clean (no orphan variant sidecars, idempotent file set).
