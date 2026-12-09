@@ -195,6 +195,27 @@ process_file() {
   esac
 }
 
+# process_dir <dir>
+# Recursively process every image group under <dir>: this directory's own
+# groups first (alphabetical by root), then each subdirectory (alphabetical;
+# hidden directories are skipped by the glob). Depth-first, pre-order.
+process_dir() {
+  local dir="$1"
+  discover_groups "$dir"
+  local root
+  for root in "${IMAGE_ROOTS[@]}"; do
+    local -a variants=("${(f)IMAGE_GROUPS[$root]}")
+    process_group "$dir" "$root" "${variants[@]}"
+  done
+  local sub
+  for sub in "$dir"/*(N); do
+    if [[ -d "$sub" ]]; then
+      process_dir "$sub"
+    fi
+  done
+  return 0
+}
+
 main() {
   ## check dependencies
   # jq - part of macOS since macOS15
@@ -223,17 +244,8 @@ main() {
     process_file "$fullpath"
   else
     if [[ -d "$fullpath" ]] ; then
-      # we have a directory, scan it
-      # TASKS.md task 2 stepping stone: log the image groups that would be
-      # processed; the traversal itself lands in task 5
-      discover_groups "$fullpath"
-      local root
-      for root in "${IMAGE_ROOTS[@]}"; do
-        local -a variants=("${(f)IMAGE_GROUPS[$root]}")
-        _log debug "group $root: ${variants[*]}"
-      done
-      _log error "Directory not implemented"
-      #TODO: Implement directory scanning
+      # we have a directory, process it recursively
+      process_dir "$fullpath"
     else
       _log fatal "Neither a file nor a directory was provided."
       exit ${exit_argerror:-1}
