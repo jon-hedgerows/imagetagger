@@ -13,7 +13,7 @@
       "type": "string"
     },
     "XMP-dc:Title": {
-      "description": "A short descriptive title for the photo.",
+      "description": "An arty, ethereal, indirect, title for the photo in one or two words. DO NOT simply say what's in the image, imagine the context.",
       "type": "string"
     },
     "XMP:Quality": {

@@ -1,4 +1,5 @@
 #!/usr/bin/env zsh
+# imagetagger
 
 # if we're passed a file, then update the corresponding xmp sidecar and stop
 # if we're passed a directory, work it recursively
@@ -22,7 +23,8 @@ if [[ ! -x "$(whence lib_log)" ]]; then
 fi
 . $(whence lib_log)
 
-LOGLEVEL=debug
+# log levels are: trace debug info warn error fatal
+: ${LOGLEVEL:=info}
 scriptdir="${0:A:h}"
 prompt="You are a photo file tagging assistant. Look at this image and complete the output schema based on the field descriptions."
 
@@ -31,6 +33,7 @@ prompt="You are a photo file tagging assistant. Look at this image and complete 
 # and tags, then write them to the canonical <root>.xmp sidecar alongside the
 # image. Sidecar consolidation is the caller's job (see consolidate_sidecars).
 process_image() {
+  _log trace "process_image" "$@"
   local fullpath="$1"
   local dir="${fullpath:h}"
   local filename="${fullpath:t}"
@@ -39,29 +42,23 @@ process_image() {
   local sidecar="${root}.xmp"
   local mimetype
   local json
-
+  
   mimetype=$(file --brief --mime-type "$fullpath")
   _log trace "fullpath: $fullpath\ndir: $dir\nfilename: $filename\nroot: $root\nextension: $ext\nmime-type: $mimetype"
   case "$mimetype" in
     image/*)
       # we have an image, rely on macOS being able to read the format (this works for jpg, raf, png, tiff so far)
-      json=$(fm respond --model system --schema "$scriptdir/imagetags.json" --image "$fullpath" "$prompt")
+      json=$(fm respond --model system --schema "$scriptdir/tagimages-schema.json" --image "$fullpath" "$prompt")
       if [[ "$?" = "0" ]]; then
         # we have an answer...
         json=$(printf "%s" "$json" | jq --arg s "${dir}/${sidecar}" '.SourceFile = $s')
         _log debug "$json"
-        printf "%s\n" "$json" | exiftool -json=- -overwrite_original \
-        -IPTC:ObjectName= \
-        -EXIF:ImageDescription= \
-        -IPTC:Caption-Abstract= \
-        -XMP:Keywords= \
-        -IPTC:Keywords= \
-        -XMP-digiKam:TagsList= \
-        -XMP-lr:hierarchicalSubject= \
-        -EXIF:XPTitle= \
-        -EXIF:XPComment= \
-        -EXIF:XPKeywords= \
-        "$dir/$sidecar"
+        local -a erasetags
+        erasetags=(-IPTC:ObjectName= -EXIF:ImageDescription= -IPTC:Caption-Abstract= -XMP:Keywords= -IPTC:Keywords= -XMP-digiKam:TagsList= -XMP-lr:hierarchicalSubject= -EXIF:XPTitle= -EXIF:XPComment= -EXIF:XPKeywords=)
+        local exiftoolout
+        exiftoolout=$(printf "%s\n" "$json" | exiftool -json=- -overwrite_original "${erasetags[@]}" "$dir/$sidecar" 2>&1)
+        _log debug 'exiftool: ' "${exiftoolout}"
+        _log info "Processed ${fullpath} $(printf "%s" "$json" | jq -r '."XMP-dc:Title"')"
       else
         _log error "Unable to generate descriptions and tags for $fullpath"
       fi
@@ -81,13 +78,14 @@ process_image() {
 # global array IMAGE_ROOTS (roots, sorted alphabetically).
 # Call directly, not in a command substitution, so the globals survive.
 discover_groups() {
+  _log trace "discover_groups" "$@"
   local dir="$1"
   local f mt stem
   typeset -gA IMAGE_GROUPS
   typeset -ga IMAGE_ROOTS
   IMAGE_GROUPS=()
   IMAGE_ROOTS=()
-  for f in "$dir"/*(N); do
+  for f in "$dir"/*(.N); do
     [[ -f "$f" ]] || continue
     mt=$(file --brief --mime-type "$f")
     [[ "$mt" == image/* ]] || continue
@@ -123,6 +121,7 @@ _tier_for_ext() {
 # _tier_for_ext), ties broken alphabetically by full path (all variants in a
 # group share a directory, so this is alphabetical by filename).
 select_variant() {
+  _log trace "select_variant" "$@"
   local -a keys=()
   local v ext tier
   for v in "$@"; do
@@ -144,6 +143,7 @@ select_variant() {
 # the actual variant filenames — never a glob like <root>.*.xmp, which could
 # collide with other files' sidecars.
 consolidate_sidecars() {
+  _log trace "consolidate_sidecars" "$@"
   local dir="$1" root="$2"
   shift 2
   local -a variants=("$@")
@@ -169,6 +169,7 @@ consolidate_sidecars() {
 # variant and writes the generated metadata. An fm failure is logged and
 # does not abort the caller (TASKS.md A6).
 process_group() {
+  _log trace "process_group" "$@"
   local dir="$1" root="$2"
   shift 2
   local chosen
@@ -182,13 +183,14 @@ process_group() {
 # File mode: treat the single file as a one-variant group, but only if it is
 # actually an image (a non-image is skipped without touching sidecars).
 process_file() {
+  _log trace "process_file" "$@"
   local fullpath="$1"
   local mimetype
   mimetype=$(file --brief --mime-type "$fullpath")
   case "$mimetype" in
     image/*)
       process_group "${fullpath:h}" "${fullpath:t:r}" "$fullpath"
-      ;;
+    ;;
     *)
       _log info "$fullpath is not an image, skipped"
     ;;
@@ -200,6 +202,7 @@ process_file() {
 # groups first (alphabetical by root), then each subdirectory (alphabetical;
 # hidden directories are skipped by the glob). Depth-first, pre-order.
 process_dir() {
+  _log trace "process_dir" "$@"
   local dir="$1"
   discover_groups "$dir"
   local root
@@ -208,10 +211,8 @@ process_dir() {
     process_group "$dir" "$root" "${variants[@]}"
   done
   local sub
-  for sub in "$dir"/*(N); do
-    if [[ -d "$sub" ]]; then
-      process_dir "$sub"
-    fi
+  for sub in "$dir"/*(/N); do
+    process_dir "$sub"
   done
   return 0
 }
@@ -222,24 +223,26 @@ main() {
   # fm - part of macOS since macOS27
   # exiftool - brew install exiftool
   local -a deps=(jq fm exiftool)
-
+  
   local depsfound
   depsfound=$(whence -v "${deps[@]}")
   if [[ ! "$?" -eq 0 ]] ; then
     # not all deps found
     _log fatal "Error: dependencies missing:\n"
     _log fatal $(printf "%s" "${depsfound}" | grep "not found")
+    # noka: ZC1004 # we intend to exit here
     exit "${exit_depsnotfound:-1}"
   fi
   # dependency check - has the user agreed to the fm terms?
   if ! fm license --status >/dev/null ; then
     _log fatal "You need to agree to the terms of the foundation model licence, run 'sudo fm licence' to review and agree."
+    # noka: ZC1004 # we intend to exit here
     exit "${exit_fmlicencenotagreed:-1}"
   fi
-
+  
   local arg=$1
   local fullpath="${arg:A}"
-
+  
   if [[ -f "$fullpath" ]] ; then
     process_file "$fullpath"
   else
@@ -248,6 +251,7 @@ main() {
       process_dir "$fullpath"
     else
       _log fatal "Neither a file nor a directory was provided."
+      # noka: ZC1004 # we intend to exit here
       exit ${exit_argerror:-1}
     fi
   fi
